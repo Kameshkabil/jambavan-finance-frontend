@@ -9,6 +9,7 @@ let filterState = {
     fromDate: "",
     toDate: "",
     type: "both",
+    category: "",
     page: 1,
     limit: 10
 };
@@ -24,6 +25,8 @@ let appliedFilterSummary = {
 
 let fromPicker = null;
 let toPicker = null;
+
+let myChart; // global (important to avoid ctx error)
 
 function initDateFilterPickers() {
     if (fromPicker || toPicker) return; // prevent re-init
@@ -54,6 +57,238 @@ function initDateFilterPickers() {
     });
 }
 
+
+
+
+// async function loadChart() {
+//   try {
+//     const res = await fetch("http://localhost:10000/api/transactions/monthly-chart");
+//     const data = await res.json();
+
+//     renderChart(data);
+
+//   } catch (err) {
+//     console.error("Chart error:", err);
+//   }
+// }
+
+
+
+
+// function renderChart(data) {
+
+//   const ctx = document.getElementById("financeChart").getContext("2d");
+
+//   // destroy old chart (VERY IMPORTANT)
+//   if (myChart) {
+//     myChart.destroy();
+//   }
+
+//   myChart = new Chart(ctx, {
+//     type: "bar",
+//     data: {
+//       labels: data.months,
+//       datasets: [
+//         {
+//           label: "Income",
+//           data: data.income,
+//           backgroundColor: "green"
+//         },
+//         {
+//           label: "Expense",
+//           data: data.expense,
+//           backgroundColor: "red"
+//         }
+//       ]
+//     },
+//     options: {
+//       plugins: {
+//         tooltip: {
+//           callbacks: {
+//             label: function(context) {
+//               return context.dataset.label + ": ₹" + context.raw;
+//             }
+//           }
+//         }
+//       }
+//     }
+//   });
+// }
+
+// document.addEventListener("DOMContentLoaded", () => {
+//   loadChart();
+// });
+
+const BASE_URL = "https://jambavan-finance-backend.onrender.com";
+
+// 🔹 Load available years
+async function loadYears() {
+  try {
+    const res = await fetch(`${BASE_URL}/api/transactions/years`, {
+  headers: {
+    Authorization: `Bearer ${localStorage.getItem("token")}`
+  }
+});
+
+    if (res.status === 401) {
+            showDangerToast("Session expired. Please log in again.");
+            setTimeout(() => {
+                logoutAdmin();
+            }, 2000);
+            return;
+        }
+
+    const years = await res.json();
+
+    const select = document.getElementById("yearSelect");
+    select.innerHTML = "";
+
+    years.forEach(year => {
+      const option = document.createElement("option");
+      option.value = year;
+      option.textContent = year;
+      select.appendChild(option);
+    });
+
+    // Default → latest year
+    if (years.length > 0) {
+      select.value = years[0];
+      loadChart(years[0]);
+    }
+
+  } catch (err) {
+    console.error("Year load error:", err);
+  }
+}
+
+// 🔹 Load chart data
+async function loadChart(year) {
+  try {
+    const res = await fetch(`${BASE_URL}/api/transactions/monthly-chart?year=${year}`, {
+  headers: {
+    Authorization: `Bearer ${localStorage.getItem("token")}`
+  }
+});
+
+        if (res.status === 401) {
+            showDangerToast("Session expired. Please log in again.");
+            setTimeout(() => {
+                logoutAdmin();
+            }, 2000);
+            return;
+        }
+    const data = await res.json();
+
+    renderChart(data);
+
+  } catch (err) {
+    console.error("Chart load error:", err);
+  }
+}
+
+// 🔹 Render chart
+function renderChart(data) {
+
+  const canvas = document.getElementById("financeChart");
+
+  if (!canvas) {
+    console.error("Canvas not found");
+    return;
+  }
+
+  const ctx = canvas.getContext("2d");
+
+  // Destroy old chart (important)
+  if (myChart) {
+    myChart.destroy();
+  }
+
+//   myChart = new Chart(ctx, {
+//     type: "bar",
+//     data: {
+//       labels: data.months,
+//       datasets: [
+//         {
+//           label: "Income",
+//           data: data.income,
+//           backgroundColor: "#16a34a"
+//         },
+//         {
+//           label: "Expense",
+//           data: data.expense,
+//           backgroundColor: "#dc2626"
+//         }
+//       ]
+//     },
+//     options: {
+//       responsive: true,
+//       interaction: {
+//         mode: "index",
+//         intersect: false
+//       },
+//       plugins: {
+//         tooltip: {
+//           callbacks: {
+//             label: function(context) {
+//               return context.dataset.label + ": ₹" + context.raw;
+//             }
+//           }
+//         }
+//       },
+//       scales: {
+//         y: {
+//           beginAtZero: true
+//         }
+//       }
+//     }
+//   });
+
+
+
+myChart = new Chart(ctx, {
+  type: "bar",
+  data: {
+    labels: data.months,
+    datasets: [
+      {
+        label: "Income",
+        data: data.income,
+        backgroundColor: "#16a34a"
+      },
+      {
+        label: "Expense",
+        data: data.expense,
+        backgroundColor: "#dc2626"
+      }
+    ]
+  },
+  options: {
+    responsive: true,
+    maintainAspectRatio: false, // ⭐ important
+    plugins: {
+      tooltip: {
+        callbacks: {
+          label: function(context) {
+            return context.dataset.label + ": ₹" + context.raw;
+          }
+        }
+      }
+    }
+  }
+});
+}
+
+// 🔹 When dropdown changes
+document.addEventListener("change", function (e) {
+  if (e.target.id === "yearSelect") {
+    loadChart(e.target.value);
+  }
+});
+
+// 🔹 Initial load
+document.addEventListener("DOMContentLoaded", () => {
+  loadYears();
+});
 
 document.getElementById("addTransactionModal")
   .addEventListener("shown.bs.modal", function () {
@@ -99,6 +334,16 @@ document.getElementById("addTransactionModal")
 
       // optional UX reset
       document.getElementById("addTransactionForm").reset();
+
+       // ✅ RESET CATEGORY DROPDOWN
+      const categorySelect = document.getElementById("transactionCategory");
+      categorySelect.innerHTML = `<option value="">Select Category</option>`;
+
+      // ✅ HIDE & RESET NEW CATEGORY INPUT
+      const newCategoryInput = document.getElementById("newCategoryInput");
+      newCategoryInput.classList.add("d-none");
+      newCategoryInput.value = "";
+      
       document.querySelector('#addTransactionModal .modal-title').innerHTML =
           '<i class="fa-solid fa-circle-plus me-2"></i> Add New Transaction';
 
@@ -406,27 +651,129 @@ document.getElementById("addTransactionModal")
   .addEventListener("shown.bs.modal", function () {
       clearAllTransactionErrors();
   });
-// --- NEW: ADD TRANSACTION LOGIC ---
+
 function validateAddTransactionForm() {
     let isValid = true;
-    const formElements = ["transactionType", "transactionAmount", "transactionCategory", "transactionDateInput"];
+
+    const formElements = [
+        "transactionType",
+        "transactionAmount",
+        "transactionCategory",
+        "transactionDateInput"
+    ];
+
     formElements.forEach(clearError);
+
+    // 🔥 GET CATEGORY CORRECTLY
+    const categorySelect = document.getElementById("transactionCategory");
+    const newCategoryInput = document.getElementById("newCategoryInput");
+
+    let finalCategory = "";
+
+    // if (categorySelect.value === "add_new") {
+    //     finalCategory = newCategoryInput.value.trim();
+    // } else {
+    //     finalCategory = categorySelect.value.trim();
+    // }
+
+     if (categorySelect.value === "add_new") {
+        if (!newCategoryInput.value.trim()) {
+            setError("transactionCategory", "Enter new category");
+            return false; // stop form
+        }
+        finalCategory = newCategoryInput.value.trim();
+    } else {
+        finalCategory = categorySelect.value.trim();
+    }
 
     const payload = {
         type: document.getElementById("transactionType").value,
         amount: parseFloat(document.getElementById("transactionAmount").value),
-        category: document.getElementById("transactionCategory").value.trim(),
+        category: finalCategory, // ✅ FIXED
         transactionDate: getSelectedTransactionDateISO(),
         notes: document.getElementById("transactionNotes").value.trim()
     };
-    
-    if (!payload.type) { setError("transactionType", "Please select a transaction type."); isValid = false; }
-    if (isNaN(payload.amount) || payload.amount <= 0) { setError("transactionAmount", "Amount must be a positive number."); isValid = false; }
-    if (!payload.category) { setError("transactionCategory", "Category is required."); isValid = false; }
-    if (!payload.transactionDate) { setError("transactionDateInput", "Transaction date is required."); isValid = false}
+
+    // VALIDATIONS
+    if (!payload.type) {
+        setError("transactionType", "Please select a transaction type.");
+        isValid = false;
+    }
+
+    if (isNaN(payload.amount) || payload.amount <= 0) {
+        setError("transactionAmount", "Amount must be a positive number.");
+        isValid = false;
+    }
+
+    if (!payload.category) {
+        setError("transactionCategory", "Category is required.");
+        isValid = false;
+    }
+
+    if (!payload.transactionDate) {
+        setError("transactionDateInput", "Transaction date is required.");
+        isValid = false;
+    }
+
     return isValid ? payload : false;
 }
 
+
+async function loadCategoriesByType(type) {
+    try {
+        const res = await fetch(
+            `https://jambavan-finance-backend.onrender.com/api/transactions/categories?type=${type}`
+        );
+
+        const data = await res.json();
+
+        const categorySelect = document.getElementById("transactionCategory");
+
+        categorySelect.innerHTML = `<option value="">Select Category</option>`;
+
+        data.forEach(cat => {
+            const option = document.createElement("option");
+            option.value = cat;
+            option.textContent = capitalize(cat);
+            categorySelect.appendChild(option);
+        });
+
+        // Add new option
+        const newOption = document.createElement("option");
+        newOption.value = "add_new";
+        newOption.textContent = "+ Add New Category";
+        categorySelect.appendChild(newOption);
+
+    } catch (err) {
+        console.error("Category load error", err);
+    }
+}
+
+const categorySelect = document.getElementById("transactionCategory");
+const newCategoryInput = document.getElementById("newCategoryInput");
+
+document.getElementById("transactionType").addEventListener("change", (e) => {
+    const type = e.target.value;
+
+    // ✅ RESET FIRST
+    categorySelect.innerHTML = `<option value="">Select Category</option>`;
+    newCategoryInput.value = "";
+    newCategoryInput.classList.add("d-none");
+
+    if (!type) return;
+
+    loadCategoriesByType(type); // load fresh
+});
+
+categorySelect.addEventListener("change", () => {
+    if (categorySelect.value === "add_new") {
+        newCategoryInput.classList.remove("d-none");
+        newCategoryInput.focus(); // ✅ auto focus
+    } else {
+        newCategoryInput.classList.add("d-none");
+        newCategoryInput.value = "";
+    }
+});
 
 async function addTransaction(e) {
     e.preventDefault();
@@ -484,6 +831,7 @@ async function addTransaction(e) {
 
         loadOverallSummary();
         fetchTransactions();
+        fetchFilteredTransactions();
 
         isEditMode = false;
         editingTransactionId = null;
@@ -567,7 +915,7 @@ document.addEventListener("DOMContentLoaded", () => {
     
     
     if (!localStorage.getItem("dashboardConfetti")) {
-        startConfettiBurst(3000);
+        // startConfettiBurst(3000);
         localStorage.setItem("dashboardConfetti", "true");
     }
 });
@@ -704,6 +1052,7 @@ async function deleteTransaction(transactionId) {
 
         loadOverallSummary();
         fetchTransactions();
+        fetchFilteredTransactions();
 
     } catch (err) {
         showDangerToast("Network error");
@@ -855,6 +1204,46 @@ function renderTransactions() {
     renderPagination();
 }
 
+
+
+async function loadFilterCategories(type = "") {
+    try {
+        let url = "https://jambavan-finance-backend.onrender.com/api/transactions/categories";
+
+        if (type && type !== "both") {
+            url += `?type=${type}`;
+        }
+
+        const res = await fetch(url, {
+            headers: {
+                Authorization: `Bearer ${localStorage.getItem("token")}`
+            }
+        });
+
+        const data = await res.json();
+
+        const select = document.getElementById("filterCategory");
+        if (!select) return;
+
+        select.innerHTML = `<option value="">All</option>`;
+
+        data.forEach(cat => {
+            const option = document.createElement("option");
+            option.value = cat;
+            option.textContent = capitalize(cat);
+            select.appendChild(option);
+        });
+
+    } catch (err) {
+        console.error("Category load error:", err);
+    }
+}
+
+function capitalize(text) {
+    return text.charAt(0).toUpperCase() + text.slice(1);
+}
+
+
 let filteredTransactions = [];
 let filterCurrentPage = 1;
 const filterPerPage = 10;
@@ -893,14 +1282,32 @@ async function fetchFilteredTransactions() {
             type: document.getElementById("filterType").value || "Both"
         };
 
-        const params = new URLSearchParams({
-            // page: filterState.page,
-            // limit: filterState.limit,
-            type: filterState.type
-        });
+        // const params = new URLSearchParams({
+        //     // page: filterState.page,
+        //     // limit: filterState.limit,
+        //     type: filterState.type
+        // });
 
-        if (filterState.fromDate) params.append("fromDate", filterState.fromDate);
-        if (filterState.toDate) params.append("toDate", filterState.toDate);
+        // if (filterState.fromDate) params.append("fromDate", filterState.fromDate);
+        // if (filterState.toDate) params.append("toDate", filterState.toDate);
+
+        const params = new URLSearchParams();
+
+if (filterState.type && filterState.type !== "both") {
+    params.append("type", filterState.type);
+}
+
+if (filterState.category) {
+    params.append("category", filterState.category);
+}
+
+if (filterState.fromDate) {
+    params.append("fromDate", filterState.fromDate);
+}
+
+if (filterState.toDate) {
+    params.append("toDate", filterState.toDate);
+}
 
         const res = await fetch(
             `https://jambavan-finance-backend.onrender.com/api/transactions/filter?${params.toString()}`,
@@ -911,6 +1318,14 @@ async function fetchFilteredTransactions() {
             }
         );
 
+         if (res.status === 401) {
+            showDangerToast("Session expired. Please log in again.");
+            setTimeout(() => {
+                logoutAdmin();
+            }, 2000);
+            return;
+        }
+
         const result = await res.json();
 
         if (!res.ok) {
@@ -920,6 +1335,14 @@ async function fetchFilteredTransactions() {
         filteredPdfData = result.data
         filteredTransactions = result.data; // from backend
         filterCurrentPage = 1;
+
+        if (result.data.length === 0) {
+            updateTotalsUI({ income: 0, expense: 0, net: 0 });
+        } else {
+            const totals = calculateTotals(result.data);
+            updateTotalsUI(totals);
+        }
+
         renderFilteredTransactions(result.data);
 
     } catch (err) {
@@ -929,7 +1352,6 @@ async function fetchFilteredTransactions() {
         hideTableLoader();
     }
 }
-
 
 
 function formatDate(dateStr) {
@@ -952,6 +1374,17 @@ function calculateTotals(data) {
         expense,
         net: income - expense
     };
+}
+
+function updateTotalsUI(totals) {
+    document.getElementById("filterIncome").innerText =
+        "Total Income: ₹" + totals.income.toLocaleString("en-IN");
+
+    document.getElementById("filterExpense").innerText =
+        "Total Expense: ₹" + totals.expense.toLocaleString("en-IN");
+
+    // document.getElementById("filterBalance").innerText =
+    //     "Balance: ₹" + totals.net.toLocaleString("en-IN");
 }
 
 function downloadFilteredPdf() {
@@ -1269,7 +1702,41 @@ document.addEventListener('DOMContentLoaded', () => {
 });
 
 
+document.addEventListener("DOMContentLoaded", () => {
 
+    // Load categories initially
+    loadFilterCategories();
+
+    // TYPE CHANGE
+    document.getElementById("filterType").addEventListener("change", (e) => {
+        filterState.type = e.target.value || "both";
+
+        // Reset category
+        filterState.category = "";
+        document.getElementById("filterCategory").value = "";
+
+        loadFilterCategories(filterState.type);
+        fetchFilteredTransactions();
+    });
+
+    // CATEGORY CHANGE
+    document.getElementById("filterCategory").addEventListener("change", (e) => {
+        filterState.category = e.target.value;
+        fetchFilteredTransactions();
+    });
+
+    // DATE CHANGE
+    document.getElementById("fromDate").addEventListener("change", () => {
+        filterState.fromDate = document.getElementById("fromDate").value;
+        fetchFilteredTransactions();
+    });
+
+    document.getElementById("toDate").addEventListener("change", () => {
+        filterState.toDate = document.getElementById("toDate").value;
+        fetchFilteredTransactions();
+    });
+
+});
 
 
 
