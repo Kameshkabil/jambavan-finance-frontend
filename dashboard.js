@@ -58,67 +58,6 @@ function initDateFilterPickers() {
 }
 
 
-
-
-// async function loadChart() {
-//   try {
-//     const res = await fetch("http://localhost:10000/api/transactions/monthly-chart");
-//     const data = await res.json();
-
-//     renderChart(data);
-
-//   } catch (err) {
-//     console.error("Chart error:", err);
-//   }
-// }
-
-
-
-
-// function renderChart(data) {
-
-//   const ctx = document.getElementById("financeChart").getContext("2d");
-
-//   // destroy old chart (VERY IMPORTANT)
-//   if (myChart) {
-//     myChart.destroy();
-//   }
-
-//   myChart = new Chart(ctx, {
-//     type: "bar",
-//     data: {
-//       labels: data.months,
-//       datasets: [
-//         {
-//           label: "Income",
-//           data: data.income,
-//           backgroundColor: "green"
-//         },
-//         {
-//           label: "Expense",
-//           data: data.expense,
-//           backgroundColor: "red"
-//         }
-//       ]
-//     },
-//     options: {
-//       plugins: {
-//         tooltip: {
-//           callbacks: {
-//             label: function(context) {
-//               return context.dataset.label + ": ₹" + context.raw;
-//             }
-//           }
-//         }
-//       }
-//     }
-//   });
-// }
-
-// document.addEventListener("DOMContentLoaded", () => {
-//   loadChart();
-// });
-
 const BASE_URL = "https://jambavan-finance-backend.onrender.com";
 
 // 🔹 Load available years
@@ -161,9 +100,11 @@ async function loadYears() {
   }
 }
 
+
 // 🔹 Load chart data
 async function loadChart(year) {
   try {
+    
     const res = await fetch(`${BASE_URL}/api/transactions/monthly-chart?year=${year}`, {
   headers: {
     Authorization: `Bearer ${localStorage.getItem("token")}`
@@ -202,47 +143,6 @@ function renderChart(data) {
   if (myChart) {
     myChart.destroy();
   }
-
-//   myChart = new Chart(ctx, {
-//     type: "bar",
-//     data: {
-//       labels: data.months,
-//       datasets: [
-//         {
-//           label: "Income",
-//           data: data.income,
-//           backgroundColor: "#16a34a"
-//         },
-//         {
-//           label: "Expense",
-//           data: data.expense,
-//           backgroundColor: "#dc2626"
-//         }
-//       ]
-//     },
-//     options: {
-//       responsive: true,
-//       interaction: {
-//         mode: "index",
-//         intersect: false
-//       },
-//       plugins: {
-//         tooltip: {
-//           callbacks: {
-//             label: function(context) {
-//               return context.dataset.label + ": ₹" + context.raw;
-//             }
-//           }
-//         }
-//       },
-//       scales: {
-//         y: {
-//           beginAtZero: true
-//         }
-//       }
-//     }
-//   });
-
 
 
 myChart = new Chart(ctx, {
@@ -585,7 +485,7 @@ async function createAdmin(e) {
             return; 
         }
 
-        const res = await fetch("https://jambavan-finance-backend.onrender.com/api/user/register-admin", { 
+        const res = await fetch(`${BASE_URL}/api/user/register-admin`, { 
             method: "POST", headers: { "Content-Type": "application/json", "Authorization": `Bearer ${token}` },
             body: JSON.stringify(payload)
         });
@@ -722,7 +622,7 @@ function validateAddTransactionForm() {
 async function loadCategoriesByType(type) {
     try {
         const res = await fetch(
-            `https://jambavan-finance-backend.onrender.com/api/transactions/categories?type=${type}`
+            `${BASE_URL}/api/transactions/categories?type=${type}`
         );
 
         const data = await res.json();
@@ -791,8 +691,8 @@ async function addTransaction(e) {
     }
 
     const url = isEditMode
-        ? `https://jambavan-finance-backend.onrender.com/api/transactions/${editingTransactionId}`
-        : `https://jambavan-finance-backend.onrender.com/api/transactions/add`;
+        ? `${BASE_URL}/api/transactions/${editingTransactionId}`
+        : `${BASE_URL}/api/transactions/add`;
 
     const method = isEditMode ? "PUT" : "POST";
 
@@ -981,7 +881,8 @@ function renderRecentTransactions(transactions) {
 
 
 function openEditTransactionModal(tx) {
-     console.log("Editing TX:", tx); // ✅ DEBUG LINE
+    console.log("Editing TX:", tx);
+
     isEditMode = true;
     editingTransactionId = tx._id;
 
@@ -991,12 +892,25 @@ function openEditTransactionModal(tx) {
 
     // Fill form values
     document.getElementById("transactionType").value = tx.type;
-    document.getElementById("transactionCategory").value = tx.category;
+
+    // ✅ 🔥 PLACE YOUR CODE HERE (instead of direct .value)
+    const categorySelect = document.getElementById("transactionCategory");
+
+    let optionExists = [...categorySelect.options]
+        .some(opt => opt.value === tx.category);
+
+    if (!optionExists) {
+        const newOption = new Option(tx.category, tx.category);
+        categorySelect.add(newOption);
+    }
+
+    categorySelect.value = tx.category;
+
+    // Remaining fields
     document.getElementById("transactionAmount").value = tx.amount;
     document.getElementById("transactionNotes").value = tx.notes || '';
 
     editTransactionDate = tx.transactionDate;
-
 
     // Change button text
     document.querySelector('#addTransactionModal button[type="submit"]')
@@ -1024,7 +938,7 @@ async function deleteTransaction(transactionId) {
 
     try {
         const res = await fetch(
-            `https://jambavan-finance-backend.onrender.com/api/transactions/${transactionId}`,
+            `${BASE_URL}/api/transactions/${transactionId}`,
             {
                 method: "DELETE",
                 headers: {
@@ -1106,7 +1020,7 @@ document.addEventListener("DOMContentLoaded", loadOverallSummary);
 function loadOverallSummary() {
 
     const token = localStorage.getItem("token");
-   fetch("https://jambavan-finance-backend.onrender.com/api/dashboard/overall-summary", {
+   fetch(`${BASE_URL}/api/dashboard/overall-summary`, {
         method: "GET",
         headers: {
             "Content-Type": "application/json",
@@ -1129,7 +1043,7 @@ let transactions = []; // full data from backend
 async function fetchTransactions() {
     showTableLoader();
     try {
-        const res = await fetch('https://jambavan-finance-backend.onrender.com/api/transactions'); // replace with your backend endpoint
+        const res = await fetch(`${BASE_URL}/api/transactions`); // replace with your backend endpoint
         if (!res.ok) throw new Error('Failed to fetch transactions');
         transactions = await res.json();
 
@@ -1208,7 +1122,8 @@ function renderTransactions() {
 
 async function loadFilterCategories(type = "") {
     try {
-        let url = "https://jambavan-finance-backend.onrender.com/api/transactions/categories";
+        showTableLoader();
+        let url = `${BASE_URL}/api/transactions/categories`;
 
         if (type && type !== "both") {
             url += `?type=${type}`;
@@ -1236,6 +1151,8 @@ async function loadFilterCategories(type = "") {
 
     } catch (err) {
         console.error("Category load error:", err);
+    }finally{
+        hideTableLoader();
     }
 }
 
@@ -1310,7 +1227,7 @@ if (filterState.toDate) {
 }
 
         const res = await fetch(
-            `https://jambavan-finance-backend.onrender.com/api/transactions/filter?${params.toString()}`,
+            `${BASE_URL}/api/transactions/filter?${params.toString()}`,
             {
                 headers: {
                     Authorization: `Bearer ${localStorage.getItem("token")}`
