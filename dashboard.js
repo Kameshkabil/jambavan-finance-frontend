@@ -27,6 +27,8 @@ let fromPicker = null;
 let toPicker = null;
 
 let myChart; // global (important to avoid ctx error)
+let lastChartData = null;
+let currentChartType = "bar"; // bar | line | area
 
 function initDateFilterPickers() {
     if (fromPicker || toPicker) return; // prevent re-init
@@ -57,8 +59,70 @@ function initDateFilterPickers() {
     });
 }
 
+// --- Quick date-range chips (Today / This Week / This Month / Last Month / This Year) ---
+function getQuickRange(range) {
+    const today = new Date();
+    today.setHours(0, 0, 0, 0);
+    let from, to;
 
-const BASE_URL = "https://jambavan-finance-backend.onrender.com";
+    switch (range) {
+        case "today":
+            from = new Date(today);
+            to = new Date(today);
+            break;
+        case "week": {
+            const day = today.getDay(); // 0 = Sunday
+            const diffToMonday = (day === 0 ? 6 : day - 1);
+            from = new Date(today);
+            from.setDate(today.getDate() - diffToMonday);
+            to = new Date(today);
+            break;
+        }
+        case "month":
+            from = new Date(today.getFullYear(), today.getMonth(), 1);
+            to = new Date(today);
+            break;
+        case "lastmonth":
+            from = new Date(today.getFullYear(), today.getMonth() - 1, 1);
+            to = new Date(today.getFullYear(), today.getMonth(), 0); // last day of previous month
+            break;
+        case "year":
+            from = new Date(today.getFullYear(), 0, 1);
+            to = new Date(today);
+            break;
+        default:
+            return null;
+    }
+    return { from, to };
+}
+
+document.addEventListener("DOMContentLoaded", () => {
+    const chipsContainer = document.getElementById("quickFilterChips");
+    if (!chipsContainer) return;
+
+    chipsContainer.addEventListener("click", (e) => {
+        const btn = e.target.closest(".quick-chip");
+        if (!btn) return;
+
+        chipsContainer.querySelectorAll(".quick-chip").forEach(c => c.classList.remove("active"));
+        btn.classList.add("active");
+
+        const range = getQuickRange(btn.dataset.range);
+        if (!range) return;
+
+        initDateFilterPickers();
+
+        if (fromPicker) fromPicker.setDate(range.from, true);
+        if (toPicker) toPicker.setDate(range.to, true);
+
+        applyDateFilter();
+    });
+});
+
+
+const BASE_URL = (location.hostname === "localhost" || location.hostname === "127.0.0.1")
+    ? "http://localhost:10000"
+    : "https://jambavan-finance-backend.onrender.com";
 
 // 🔹 Load available years
 async function loadYears() {
@@ -127,7 +191,29 @@ async function loadChart(year) {
   }
 }
 
-// 🔹 Render chart
+// 🔹 Update ticker-style net summary above the chart
+function updateChartSummary(data) {
+  const row = document.getElementById("chartSummaryRow");
+  const valueEl = document.getElementById("chartSummaryValue");
+  const badge = document.getElementById("chartSummaryBadge");
+  const pctEl = document.getElementById("chartSummaryPercent");
+  if (!row || !valueEl || !badge || !pctEl) return;
+
+  const totalIncome = (data.income || []).reduce((a, b) => a + Number(b || 0), 0);
+  const totalExpense = (data.expense || []).reduce((a, b) => a + Number(b || 0), 0);
+  const net = totalIncome - totalExpense;
+  const pct = totalIncome > 0 ? (net / totalIncome) * 100 : 0;
+  const isUp = net >= 0;
+
+  row.style.display = "flex";
+  valueEl.textContent = "₹" + Math.round(net).toLocaleString("en-IN");
+  badge.classList.remove("up", "down");
+  badge.classList.add(isUp ? "up" : "down");
+  badge.querySelector("i").className = isUp ? "fa-solid fa-arrow-up" : "fa-solid fa-arrow-down";
+  pctEl.textContent = Math.abs(pct).toFixed(1) + "%";
+}
+
+// 🔹 Render chart (bar / line / area) — trading-app style
 function renderChart(data) {
 
   const canvas = document.getElementById("financeChart");
@@ -137,6 +223,9 @@ function renderChart(data) {
     return;
   }
 
+  lastChartData = data;
+  updateChartSummary(data);
+
   const ctx = canvas.getContext("2d");
 
   // Destroy old chart (important)
@@ -144,38 +233,98 @@ function renderChart(data) {
     myChart.destroy();
   }
 
+  const isBar = currentChartType === "bar";
+  const isArea = currentChartType === "area";
 
-myChart = new Chart(ctx, {
-  type: "bar",
-  data: {
-    labels: data.months,
-    datasets: [
-      {
-        label: "Income",
-        data: data.income,
-        backgroundColor: "#16a34a"
-      },
-      {
-        label: "Expense",
-        data: data.expense,
-        backgroundColor: "#dc2626"
-      }
-    ]
-  },
-  options: {
-    responsive: true,
-    maintainAspectRatio: false, // ⭐ important
-    plugins: {
-      tooltip: {
-        callbacks: {
-          label: function(context) {
-            return context.dataset.label + ": ₹" + context.raw;
+  function makeGradient(rgb) {
+    const gradient = ctx.createLinearGradient(0, 0, 0, canvas.height || 300);
+    gradient.addColorStop(0, `rgba(${rgb}, 0.28)`);
+    gradient.addColorStop(1, `rgba(${rgb}, 0)`);
+    return gradient;
+  }
+
+  const datasets = [
+    {
+      label: "Income",
+      data: data.income,
+      backgroundColor: isBar ? "#16a34a" : (isArea ? makeGradient("22, 163, 74") : "transparent"),
+      borderColor: "#16a34a",
+      borderWidth: isBar ? 0 : 2.5,
+      borderRadius: isBar ? 8 : 0,
+      maxBarThickness: 28,
+      fill: isArea,
+      tension: 0.4,
+      pointRadius: isBar ? 0 : 2,
+      pointHoverRadius: isBar ? 0 : 6,
+      pointBackgroundColor: "#16a34a",
+      pointBorderWidth: 0
+    },
+    {
+      label: "Expense",
+      data: data.expense,
+      backgroundColor: isBar ? "#dc2626" : (isArea ? makeGradient("220, 38, 38") : "transparent"),
+      borderColor: "#dc2626",
+      borderWidth: isBar ? 0 : 2.5,
+      borderRadius: isBar ? 8 : 0,
+      maxBarThickness: 28,
+      fill: isArea,
+      tension: 0.4,
+      pointRadius: isBar ? 0 : 2,
+      pointHoverRadius: isBar ? 0 : 6,
+      pointBackgroundColor: "#dc2626",
+      pointBorderWidth: 0
+    }
+  ];
+
+  myChart = new Chart(ctx, {
+    type: isBar ? "bar" : "line",
+    data: {
+      labels: data.months,
+      datasets: datasets
+    },
+    options: {
+      responsive: true,
+      maintainAspectRatio: false, // ⭐ important
+      interaction: { mode: "index", intersect: false },
+      animation: { duration: 500, easing: "easeOutQuart" },
+      plugins: {
+        legend: {
+          position: "bottom",
+          labels: {
+            usePointStyle: true,
+            boxWidth: 8,
+            boxHeight: 8,
+            color: "#6b7280",
+            font: { size: 12, weight: "600" }
           }
+        },
+        tooltip: {
+          backgroundColor: "#1A1F2B",
+          titleColor: "#ffffff",
+          bodyColor: "#ffffff",
+          padding: 10,
+          cornerRadius: 10,
+          displayColors: true,
+          boxPadding: 4,
+          callbacks: {
+            label: function(context) {
+              return context.dataset.label + ": ₹" + Number(context.raw).toLocaleString("en-IN");
+            }
+          }
+        }
+      },
+      scales: {
+        x: {
+          grid: { display: false },
+          ticks: { color: "#6b7280" }
+        },
+        y: {
+          grid: { color: "rgba(0,0,0,0.05)" },
+          ticks: { color: "#6b7280" }
         }
       }
     }
-  }
-});
+  });
 }
 
 // 🔹 When dropdown changes
@@ -183,6 +332,20 @@ document.addEventListener("change", function (e) {
   if (e.target.id === "yearSelect") {
     loadChart(e.target.value);
   }
+});
+
+// 🔹 Chart type toggle (Bar / Line / Area)
+document.addEventListener("DOMContentLoaded", () => {
+  const toggleBtns = document.querySelectorAll(".chart-type-btn");
+  toggleBtns.forEach(btn => {
+    btn.addEventListener("click", () => {
+      if (btn.classList.contains("active")) return;
+      toggleBtns.forEach(b => b.classList.remove("active"));
+      btn.classList.add("active");
+      currentChartType = btn.dataset.chartType;
+      if (lastChartData) renderChart(lastChartData);
+    });
+  });
 });
 
 // 🔹 Initial load
@@ -243,13 +406,39 @@ document.getElementById("addTransactionModal")
       const newCategoryInput = document.getElementById("newCategoryInput");
       newCategoryInput.classList.add("d-none");
       newCategoryInput.value = "";
-      
+
+      // ✅ RESET GST FIELDS
+      document.getElementById("gstFieldsRow").classList.add("d-none");
+      document.getElementById("gstRate").value = "18";
+      updateGstPreview();
+
       document.querySelector('#addTransactionModal .modal-title').innerHTML =
           '<i class="fa-solid fa-circle-plus me-2"></i> Add New Transaction';
 
       document.querySelector('#addTransactionModal button[type="submit"]')
           .innerText = "Save Transaction";
   });
+
+// --- GST live preview ---
+function updateGstPreview() {
+    const amount = parseFloat(document.getElementById("transactionAmount").value) || 0;
+    const applicable = document.getElementById("gstApplicable").checked;
+    const rate = parseFloat(document.getElementById("gstRate").value) || 0;
+    const gstAmount = applicable ? Math.round(amount * rate / 100 * 100) / 100 : 0;
+    const total = amount + gstAmount;
+
+    document.getElementById("gstAmountPreview").innerText =
+        "₹" + gstAmount.toLocaleString("en-IN", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+    document.getElementById("gstTotalPreview").innerText =
+        "₹" + total.toLocaleString("en-IN", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+}
+
+document.getElementById("gstApplicable").addEventListener("change", (e) => {
+    document.getElementById("gstFieldsRow").classList.toggle("d-none", !e.target.checked);
+    updateGstPreview();
+});
+document.getElementById("gstRate").addEventListener("change", updateGstPreview);
+document.getElementById("transactionAmount").addEventListener("input", updateGstPreview);
 
 
 // --- Helper Functions (Toasts, Toggles) ---
@@ -332,26 +521,41 @@ function showView(viewToShowId, activeLinkId) {
 }
 
 // Sidebar functions using the new core logic
-function showDashboardViewFromSidebar() {
+// --- Hash-based routing: URL reflects the current view, so back/forward
+// and refresh behave as expected. Sidebar links just set the hash; the
+// actual view-switching happens once, in applyRoute(). ---
+const ROUTES = {
+    dashboard:    { viewId: 'dashboardCenterView',   linkId: 'dashboardLink' },
+    transactions: { viewId: 'transactionCenterView', linkId: 'transactionLink' },
+    filter:       { viewId: 'dateFilterView',        linkId: 'dateFilterLink' }
+};
+
+function applyRoute() {
+    const key = (location.hash || '#dashboard').replace('#', '');
+    const route = ROUTES[key] || ROUTES.dashboard;
+
     closeSidebar();
     setTimeout(() => {
-        showView('dashboardCenterView', 'dashboardLink');
+        showView(route.viewId, route.linkId);
+        if (key === 'filter') {
+            initDateFilterPickers();
+        }
     }, 300); // Delay for smooth offcanvas close
+}
+
+window.addEventListener('hashchange', applyRoute);
+document.addEventListener('DOMContentLoaded', applyRoute);
+
+function showDashboardViewFromSidebar() {
+    location.hash = 'dashboard';
 }
 
 function showTransactionCenterFromSidebar() {
-    closeSidebar();
-    setTimeout(() => {
-        showView('transactionCenterView', 'transactionLink');
-    }, 300); // Delay for smooth offcanvas close
+    location.hash = 'transactions';
 }
 
 function showDateFilterFromSidebar() {
-    closeSidebar();
-    setTimeout(() => {
-        showView('dateFilterView', 'dateFilterLink');
-        initDateFilterPickers();
-    }, 300);
+    location.hash = 'filter';
 }
 
 
@@ -362,6 +566,9 @@ function openTransactionModalFromCenter() {
     editTransactionDate = null;
 
     document.getElementById("addTransactionForm").reset();
+    document.getElementById("gstFieldsRow").classList.add("d-none");
+    document.getElementById("gstRate").value = "18";
+    updateGstPreview();
 
     document.querySelector('#addTransactionModal .modal-title').innerHTML =
         '<i class="fa-solid fa-circle-plus me-2"></i> Add New Transaction';
@@ -397,7 +604,6 @@ const profileName = document.getElementById('profileName');
 const profileEmail = document.getElementById('profileEmail');
 const profileInitial = document.getElementById('profileInitial');
 const profileBig = document.getElementById('profileBig');
-const welcomeText = document.getElementById('welcomeText');
 const themeIcon = document.getElementById('themeIcon');
 
 if (tokenData) {
@@ -405,10 +611,7 @@ if (tokenData) {
     profileEmail.innerText = tokenData.email;
     profileInitial.innerText = tokenData.firstname[0].toUpperCase();
     profileBig.innerText = tokenData.firstname[0].toUpperCase();
-    
-    // Dynamic welcome message
-    welcomeText.innerText = "Hello, " + tokenData.firstname + " 👋";
-} 
+}
 
 function logoutAdmin() {
     localStorage.clear();
@@ -591,7 +794,9 @@ function validateAddTransactionForm() {
         amount: parseFloat(document.getElementById("transactionAmount").value),
         category: finalCategory, // ✅ FIXED
         transactionDate: getSelectedTransactionDateISO(),
-        notes: document.getElementById("transactionNotes").value.trim()
+        notes: document.getElementById("transactionNotes").value.trim(),
+        gstApplicable: document.getElementById("gstApplicable").checked,
+        gstRate: parseInt(document.getElementById("gstRate").value, 10) || 0
     };
 
     // VALIDATIONS
@@ -696,7 +901,12 @@ async function addTransaction(e) {
 
     const method = isEditMode ? "PUT" : "POST";
 
-    loader.style.display = 'flex';
+    const submitBtn = document.querySelector('#addTransactionModal button[type="submit"]');
+    const originalBtnHtml = submitBtn ? submitBtn.innerHTML : null;
+    if (submitBtn) {
+        submitBtn.disabled = true;
+        submitBtn.innerHTML = `<span class="btn-spinner"></span> ${isEditMode ? "Updating..." : "Saving..."}`;
+    }
 
     try {
         const res = await fetch(url, {
@@ -739,7 +949,10 @@ async function addTransaction(e) {
     } catch (err) {
         showDangerToast("Network error: Could not save transaction.");
     } finally {
-        loader.style.display = 'none';
+        if (submitBtn) {
+            submitBtn.disabled = false;
+            submitBtn.innerHTML = originalBtnHtml;
+        }
     }
 }
 
@@ -810,10 +1023,6 @@ animateConfetti();
 
 
 document.addEventListener("DOMContentLoaded", () => {
-    // CRITICAL FIX: Ensure Dashboard is the initial active view
-    showView('dashboardCenterView', 'dashboardLink');
-    
-    
     if (!localStorage.getItem("dashboardConfetti")) {
         // startConfettiBurst(3000);
         localStorage.setItem("dashboardConfetti", "true");
@@ -867,7 +1076,7 @@ function renderRecentTransactions(transactions) {
                         <i class="fa-solid fa-pen"></i>
                     </button>
                     <button class="action-btn delete-btn"
-                        onclick="deleteTransaction('${tx._id}')">
+                        onclick="deleteTransaction('${tx._id}', this)">
                         <i class="fa-solid fa-trash"></i>
                     </button>
                 </div>
@@ -881,7 +1090,6 @@ function renderRecentTransactions(transactions) {
 
 
 function openEditTransactionModal(tx) {
-    console.log("Editing TX:", tx);
 
     isEditMode = true;
     editingTransactionId = tx._id;
@@ -910,6 +1118,14 @@ function openEditTransactionModal(tx) {
     document.getElementById("transactionAmount").value = tx.amount;
     document.getElementById("transactionNotes").value = tx.notes || '';
 
+    // GST fields
+    document.getElementById("gstApplicable").checked = !!tx.gstApplicable;
+    document.getElementById("gstFieldsRow").classList.toggle("d-none", !tx.gstApplicable);
+    if (tx.gstApplicable) {
+        document.getElementById("gstRate").value = tx.gstRate || 0;
+    }
+    updateGstPreview();
+
     editTransactionDate = tx.transactionDate;
 
     // Change button text
@@ -923,7 +1139,7 @@ function openEditTransactionModal(tx) {
     modal.show();
 }
 
-async function deleteTransaction(transactionId) {
+async function deleteTransaction(transactionId, btnEl) {
 
     if (!confirm("Are you sure you want to delete this transaction?")) {
         return;
@@ -934,6 +1150,12 @@ async function deleteTransaction(transactionId) {
         showDangerToast("Authentication failed");
         logoutAdmin();
         return;
+    }
+
+    const originalBtnHtml = btnEl ? btnEl.innerHTML : null;
+    if (btnEl) {
+        btnEl.disabled = true;
+        btnEl.innerHTML = '<span class="btn-spinner btn-spinner-dark"></span>';
     }
 
     try {
@@ -970,39 +1192,16 @@ async function deleteTransaction(transactionId) {
 
     } catch (err) {
         showDangerToast("Network error");
+    } finally {
+        // On success the row is re-rendered (btnEl is detached, safe no-op);
+        // on failure this restores the button so the user can retry.
+        if (btnEl) {
+            btnEl.disabled = false;
+            btnEl.innerHTML = originalBtnHtml;
+        }
     }
 }
 
-
-window.addEventListener("DOMContentLoaded", function() {
-    const welcome = document.getElementById("welcomeScreen");
-    const dashboard = document.getElementById("dashboardContent");
-
-    // Check if welcome was already shown
-    if (!localStorage.getItem("welcomeShown")) {
-        welcome.style.display = "block";
-        dashboard.style.display = "none";
-
-        // Hide welcome after 5 seconds
-        setTimeout(() => {
-            welcome.style.display = "none";
-            dashboard.style.display = "block";
-            localStorage.setItem("welcomeShown", "true");
-        }, 5000); // 5000ms = 5 seconds
-    } else {
-        // Already shown before
-        welcome.style.display = "none";
-        dashboard.style.display = "block";
-    }
-});
-
-setTimeout(() => {
-    welcome.style.opacity = 0;
-    setTimeout(() => {
-        welcome.style.display = "none";
-        dashboard.style.display = "block";
-    }, 500); // match the CSS transition
-}, 5000);
 
 function showTableLoader() {
     document.getElementById("dashboardTableLoader").classList.remove("d-none");
@@ -1017,6 +1216,45 @@ function hideTableLoader() {
 
 document.addEventListener("DOMContentLoaded", loadOverallSummary);
 
+// 🔹 Mobile/desktop notice: show once per device until dismissed
+document.addEventListener("DOMContentLoaded", () => {
+    const notice = document.getElementById("mobileDesktopNotice");
+    if (!notice) return;
+
+    if (!localStorage.getItem("mobileDesktopNoticeDismissed")) {
+        notice.classList.remove("d-none");
+    }
+
+    notice.addEventListener("closed.bs.alert", () => {
+        localStorage.setItem("mobileDesktopNoticeDismissed", "true");
+    });
+});
+
+// 🔹 Ticker-style count-up animation for stat cards
+function formatRupees(value) {
+    const sign = value < 0 ? "-" : "";
+    return `${sign}₹${Math.abs(Math.round(value)).toLocaleString("en-IN")}`;
+}
+
+function animateCountUp(el, target, duration = 700) {
+    if (!el) return;
+    const startValue = 0;
+    const startTime = performance.now();
+
+    function tick(now) {
+        const progress = Math.min((now - startTime) / duration, 1);
+        const eased = 1 - Math.pow(1 - progress, 3); // ease-out cubic
+        const current = startValue + (target - startValue) * eased;
+        el.innerText = formatRupees(current);
+        if (progress < 1) {
+            requestAnimationFrame(tick);
+        } else {
+            el.innerText = formatRupees(target);
+        }
+    }
+    requestAnimationFrame(tick);
+}
+
 function loadOverallSummary() {
 
     const token = localStorage.getItem("token");
@@ -1027,11 +1265,19 @@ function loadOverallSummary() {
             "Authorization": `Bearer ${token}`
         }
     })
-        .then(res => res.json())
+        .then(res => {
+            if (res.status === 401) {
+                showDangerToast("Session expired. Please log in again.");
+                setTimeout(() => logoutAdmin(), 2000);
+                return null;
+            }
+            return res.json();
+        })
         .then(data => {
-            document.getElementById("totalIncome").innerText = `₹${data.totalIncome}`;
-            document.getElementById("totalExpense").innerText = `₹${data.totalExpense}`;
-            document.getElementById("netBalance").innerText = `₹${data.balance}`;
+            if (!data) return;
+            animateCountUp(document.getElementById("totalIncome"), Number(data.totalIncome) || 0);
+            animateCountUp(document.getElementById("totalExpense"), Number(data.totalExpense) || 0);
+            animateCountUp(document.getElementById("netBalance"), Number(data.balance) || 0);
         })
         .catch(err => console.error("Dashboard summary error", err));
 }
@@ -1043,12 +1289,23 @@ let transactions = []; // full data from backend
 async function fetchTransactions() {
     showTableLoader();
     try {
-        const res = await fetch(`${BASE_URL}/api/transactions`); // replace with your backend endpoint
+        const res = await fetch(`${BASE_URL}/api/transactions`, {
+            headers: {
+                Authorization: `Bearer ${localStorage.getItem("token")}`
+            }
+        });
+
+        if (res.status === 401) {
+            showDangerToast("Session expired. Please log in again.");
+            setTimeout(() => logoutAdmin(), 2000);
+            return;
+        }
+
         if (!res.ok) throw new Error('Failed to fetch transactions');
         transactions = await res.json();
 
         // Sort by date descending
-        transactions.sort((a, b) => new Date(b.date) - new Date(a.date));
+        transactions.sort((a, b) => new Date(b.transactionDate) - new Date(a.transactionDate));
 
         renderTransactions();
     } catch (err) {
@@ -1071,6 +1328,12 @@ const isToday = (date) => {
     );
 };
 
+function gstBadgeHtml(tx) {
+    if (!tx.gstApplicable) return '';
+    const gstAmt = Number(tx.gstAmount || 0).toLocaleString('en-IN');
+    return ` <span class="badge bg-info-subtle text-info-emphasis" style="font-size:10px; font-weight:600;" title="GST ${tx.gstRate}% = ₹${gstAmt}">GST ${tx.gstRate}%</span>`;
+}
+
 function renderTransactions() {
     const tbody = document.getElementById('dashboardTransactionTbody');
     tbody.innerHTML = '';
@@ -1081,7 +1344,10 @@ function renderTransactions() {
 
     if (pageTransactions.length === 0) {
         tbody.innerHTML = `
-            <tr><td colspan="6" class="text-center text-muted">No transactions found</td></tr>
+            <tr><td colspan="6" class="recent-table-empty">
+                <i class="fa-solid fa-receipt"></i>
+                No transactions yet
+            </td></tr>
         `;
         return;
     }
@@ -1096,8 +1362,8 @@ function renderTransactions() {
                 <td><span class="badge ${tx.type === 'income' ? 'bg-success' : 'bg-danger'}">
                     ${tx.type}
                 </span></td>
-                <td>${tx.category}</td>
-                <td>₹${Number(tx.amount).toLocaleString()}</td>
+                <td>${capitalize(tx.category)}</td>
+                <td>₹${Number(tx.amount).toLocaleString()}${gstBadgeHtml(tx)}</td>
                 <td>${tx.notes || '-'}</td>
                 <td class="text-end">
                 <div class="action-btn-group">
@@ -1106,7 +1372,7 @@ function renderTransactions() {
                         <i class="fa-solid fa-pen"></i>
                     </button>
                     <button class="action-btn delete-btn"
-                        onclick="deleteTransaction('${tx._id}')">
+                        onclick="deleteTransaction('${tx._id}', this)">
                         <i class="fa-solid fa-trash"></i>
                     </button>
                 </div>
@@ -1260,6 +1526,7 @@ if (filterState.toDate) {
             updateTotalsUI(totals);
         }
 
+        renderGstPnlSummary(result.data);
         renderFilteredTransactions(result.data);
 
     } catch (err) {
@@ -1293,15 +1560,102 @@ function calculateTotals(data) {
     };
 }
 
+// --- GST & P&L SUMMARY (Company feature) ---
+function calculateGstSummary(data) {
+    let gstCollected = 0;
+    let gstPaid = 0;
+
+    data.forEach(tx => {
+        const gst = Number(tx.gstAmount) || 0;
+        if (tx.type === "income") gstCollected += gst;
+        else gstPaid += gst;
+    });
+
+    return { gstCollected, gstPaid, netPayable: gstCollected - gstPaid };
+}
+
+function calculateCategoryBreakdown(data) {
+    const map = {};
+    data.forEach(tx => {
+        const cat = tx.category || "uncategorized";
+        if (!map[cat]) map[cat] = { income: 0, expense: 0 };
+        if (tx.type === "income") map[cat].income += Number(tx.amount);
+        else map[cat].expense += Number(tx.amount);
+    });
+    return map;
+}
+
+function renderGstPnlSummary(data) {
+    const card = document.getElementById("gstPnlCard");
+    if (!card) return;
+
+    if (!data || data.length === 0) {
+        card.style.display = "none";
+        return;
+    }
+
+    card.style.display = "block";
+
+    const gst = calculateGstSummary(data);
+    document.getElementById("gstCollected").innerText = "₹" + gst.gstCollected.toLocaleString("en-IN");
+    document.getElementById("gstPaid").innerText = "₹" + gst.gstPaid.toLocaleString("en-IN");
+    document.getElementById("gstNetPayable").innerText = "₹" + gst.netPayable.toLocaleString("en-IN");
+
+    const breakdown = calculateCategoryBreakdown(data);
+    const tbody = document.getElementById("pnlCategoryTbody");
+    tbody.innerHTML = "";
+
+    Object.keys(breakdown).sort().forEach(cat => {
+        const row = breakdown[cat];
+        const net = row.income - row.expense;
+        tbody.innerHTML += `
+            <tr>
+                <td>${capitalize(cat)}</td>
+                <td class="text-end recent-income">₹${row.income.toLocaleString("en-IN")}</td>
+                <td class="text-end recent-expense">₹${row.expense.toLocaleString("en-IN")}</td>
+                <td class="text-end fw-semibold">₹${net.toLocaleString("en-IN")}</td>
+            </tr>
+        `;
+    });
+}
+
+function downloadFilteredExcel() {
+    try {
+        if (!filteredPdfData || filteredPdfData.length === 0) {
+            showDangerToast("No data to export");
+            return;
+        }
+
+        const rows = filteredPdfData.map(tx => ({
+            Date: new Date(tx.transactionDate).toLocaleDateString('en-GB'),
+            Type: tx.type,
+            Category: tx.category,
+            Amount: Number(tx.amount),
+            "GST Applicable": tx.gstApplicable ? "Yes" : "No",
+            "GST Rate (%)": tx.gstRate || 0,
+            "GST Amount": Number(tx.gstAmount) || 0,
+            "Total (Amount + GST)": Number(tx.amount) + (Number(tx.gstAmount) || 0),
+            Notes: tx.notes || ""
+        }));
+
+        const worksheet = XLSX.utils.json_to_sheet(rows);
+        const workbook = XLSX.utils.book_new();
+        XLSX.utils.book_append_sheet(workbook, worksheet, "Transactions");
+        XLSX.writeFile(workbook, "Jambavan_Transaction_Report.xlsx");
+
+        showToast("Excel report downloaded successfully");
+    } catch (e) {
+        console.error(e);
+        showDangerToast("Failed to download Excel report");
+    }
+}
+
 function updateTotalsUI(totals) {
     document.getElementById("filterIncome").innerText =
-        "Total Income: ₹" + totals.income.toLocaleString("en-IN");
+        "Income: ₹" + totals.income.toLocaleString("en-IN");
 
     document.getElementById("filterExpense").innerText =
-        "Total Expense: ₹" + totals.expense.toLocaleString("en-IN");
-
-    // document.getElementById("filterBalance").innerText =
-    //     "Balance: ₹" + totals.net.toLocaleString("en-IN");
+        "Expense: ₹" + totals.expense.toLocaleString("en-IN");
 }
 
 function downloadFilteredPdf() {
@@ -1348,13 +1702,14 @@ function downloadFilteredPdf() {
         tx.type.toUpperCase(),
         tx.category,
         `Rs. ${Number(tx.amount).toLocaleString('en-IN')}`,
+        tx.gstApplicable ? `${tx.gstRate}% (Rs. ${Number(tx.gstAmount || 0).toLocaleString('en-IN')})` : "-",
         tx.notes || "-"
     ]));
 
     // ===== TABLE =====
     doc.autoTable({
         startY: 42,
-        head: [["Date", "Type", "Category", "Amount", "Notes"]],
+        head: [["Date", "Type", "Category", "Amount", "GST", "Notes"]],
         body: tableBody,
         theme: "grid",
         styles: {
@@ -1371,7 +1726,8 @@ function downloadFilteredPdf() {
         },
         columnStyles: {
             1: { fontStyle: "bold" }, // Type column bold
-            3: { halign: "right", fontStyle: "bold" } // Amount column bold & right aligned
+            3: { halign: "right", fontStyle: "bold" }, // Amount column bold & right aligned
+            4: { halign: "right" } // GST column right aligned
         },
         margin: { left: margin, right: margin },
         pageBreak: 'auto'
@@ -1409,6 +1765,31 @@ function downloadFilteredPdf() {
     doc.text("Net Balance", margin, finalY);
     doc.text(`Rs. ${totals.net.toLocaleString('en-IN')}`, pageWidth - margin, finalY, { align: "right" });
 
+    // ===== GST SUMMARY =====
+    const gstTotals = calculateGstSummary(filteredPdfData);
+    finalY += 10;
+    doc.setFontSize(11);
+    doc.setFont(undefined, "bold");
+    doc.text("GST Summary", margin, finalY);
+
+    finalY += 8;
+    doc.setFontSize(10);
+    doc.setFont(undefined, "normal");
+    doc.text("GST Collected (Income)", margin, finalY);
+    doc.setFont(undefined, "bold");
+    doc.text(`Rs. ${gstTotals.gstCollected.toLocaleString('en-IN')}`, pageWidth - margin, finalY, { align: "right" });
+
+    finalY += 6;
+    doc.setFont(undefined, "normal");
+    doc.text("GST Paid (Expense)", margin, finalY);
+    doc.setFont(undefined, "bold");
+    doc.text(`Rs. ${gstTotals.gstPaid.toLocaleString('en-IN')}`, pageWidth - margin, finalY, { align: "right" });
+
+    finalY += 8;
+    doc.setFont(undefined, "bold");
+    doc.text("Net GST Payable", margin, finalY);
+    doc.text(`Rs. ${gstTotals.netPayable.toLocaleString('en-IN')}`, pageWidth - margin, finalY, { align: "right" });
+
     // ===== FOOTER =====
     const pageCount = doc.internal.getNumberOfPages();
     for (let i = 1; i <= pageCount; i++) {
@@ -1431,14 +1812,16 @@ function downloadFilteredPdf() {
 function renderFilteredTransactions(data) {
     const tbody = document.getElementById("filteredTransactionTbody");
     const pdfBtn = document.getElementById("downloadPdfBtn");
+    const excelBtn = document.getElementById("downloadExcelBtn");
 
     tbody.innerHTML = "";
 
     if (!data || data.length === 0) {
         tbody.innerHTML = `
             <tr>
-                <td colspan="5" class="text-center text-muted">
-                    No transactions found
+                <td colspan="6" class="recent-table-empty">
+                    <i class="fa-solid fa-filter-circle-xmark"></i>
+                    No transactions found for this filter
                 </td>
             </tr>
         `;
@@ -1446,6 +1829,7 @@ function renderFilteredTransactions(data) {
     }
 
     pdfBtn.classList.remove("d-none");
+    excelBtn.classList.remove("d-none");
 
     const startIndex = (filterCurrentPage - 1) * filterPerPage;
     const endIndex = startIndex + filterPerPage;
@@ -1460,8 +1844,8 @@ function renderFilteredTransactions(data) {
                         ${tx.type}
                     </span>
                 </td>
-                <td>${tx.category}</td>
-                <td class="fw-semibold">₹${Number(tx.amount).toLocaleString()}</td>
+                <td>${capitalize(tx.category)}</td>
+                <td class="fw-semibold">₹${Number(tx.amount).toLocaleString()}${gstBadgeHtml(tx)}</td>
                 <td>${tx.notes || "-"}</td>
                 <td class="text-end">
                 <div class="action-btn-group">
@@ -1470,7 +1854,7 @@ function renderFilteredTransactions(data) {
                         <i class="fa-solid fa-pen"></i>
                     </button>
                     <button class="action-btn delete-btn"
-                        onclick="deleteTransaction('${tx._id}')">
+                        onclick="deleteTransaction('${tx._id}', this)">
                         <i class="fa-solid fa-trash"></i>
                     </button>
                 </div>
